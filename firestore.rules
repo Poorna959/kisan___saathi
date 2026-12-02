@@ -1,0 +1,262 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function userProfileExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // --- Validation Blueprints (Synchronized with firebase-blueprint.json) ---
+    function isValidFarmerProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'district', 'state',
+          'language', 'farmCategory', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoUrl', 'district', 'state',
+          'village', 'language', 'farmCategory', 'pmKisanId', 'lastSyncedDevice',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 64
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 64
+        && (!('village' in data) || (data.village is string && data.village.size() <= 80))
+        && data.language in ['en', 'kn', 'hi']
+        && data.farmCategory in ['Smallholder', 'Marginal', 'Medium', 'Large']
+        && (!('pmKisanId' in data) || (data.pmKisanId is string && data.pmKisanId.size() <= 40))
+        && (!('lastSyncedDevice' in data) || (data.lastSyncedDevice is string && data.lastSyncedDevice.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFarmPlot(data, userId, plotId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'crop', 'variety', 'acres',
+          'stage', 'healthStatus', 'ndvi', 'soilMoisture', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'crop', 'variety', 'acres',
+          'stage', 'healthStatus', 'ndvi', 'soilMoisture', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.id == plotId
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.crop is string && data.crop.size() >= 1 && data.crop.size() <= 60
+        && data.variety is string && data.variety.size() >= 1 && data.variety.size() <= 60
+        && data.acres is number && data.acres >= 0.1 && data.acres <= 500
+        && data.stage is string && data.stage.size() >= 2 && data.stage.size() <= 60
+        && data.healthStatus in ['Good Health', 'Watch Closely', 'Action Needed']
+        && data.ndvi is number && data.ndvi >= 0 && data.ndvi <= 1
+        && data.soilMoisture is number && data.soilMoisture >= 0 && data.soilMoisture <= 100
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFarmAdvisory(data, userId, advisoryId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'description', 'category',
+          'priority', 'status', 'source', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'description', 'category',
+          'priority', 'crop', 'status', 'source', 'createdAt', 'updatedAt'
+        ])
+        && data.id == advisoryId
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 800
+        && data.category in ['weather', 'pest', 'market', 'irrigation', 'scheme']
+        && data.priority in ['urgent', 'high', 'normal']
+        && (!('crop' in data) || (data.crop is string && data.crop.size() <= 60))
+        && data.status in ['active', 'completed', 'archived']
+        && data.source in ['gemini-ai', 'weather-live', 'farmer-note']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiEntry(data, userId, entryId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'question', 'answerSummary', 'actionSteps',
+          'language', 'district', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'question', 'answerSummary', 'actionSteps',
+          'cautionNote', 'language', 'district', 'createdAt'
+        ])
+        && data.id == entryId
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.question is string && data.question.size() >= 2 && data.question.size() <= 500
+        && data.answerSummary is string && data.answerSummary.size() >= 2 && data.answerSummary.size() <= 1500
+        && data.actionSteps is list
+        && data.actionSteps.size() <= 8
+        && (data.actionSteps.size() == 0 || (data.actionSteps[0] is string && data.actionSteps[0].size() <= 300))
+        && (!('cautionNote' in data) || (data.cautionNote is string && data.cautionNote.size() <= 400))
+        && data.language in ['en', 'kn', 'hi']
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 64
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      // Strictly isolated PII: owner-only get, no cross-user list
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidFarmerProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidFarmerProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update farmer profile & synced preferences
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'photoUrl', 'district', 'state', 'village',
+            'language', 'farmCategory', 'pmKisanId', 'lastSyncedDevice', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+
+      // Subcollection: Farm Plots
+      match /plots/{plotId} {
+        allow get: if isValidId(userId) && isValidId(plotId) && isOwner(userId) && userProfileExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(plotId)
+          && isOwner(userId)
+          && isValidFarmPlot(incoming(), userId, plotId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(plotId)
+          && isOwner(userId)
+          && isValidFarmPlot(incoming(), userId, plotId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId)
+          && (
+            // Action: Update plot crop details or health metrics
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'crop', 'variety', 'acres', 'stage',
+              'healthStatus', 'ndvi', 'soilMoisture', 'notes', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(plotId) && isOwner(userId) && userProfileExists(userId);
+      }
+
+      // Subcollection: Farm Advisories
+      match /advisories/{advisoryId} {
+        allow get: if isValidId(userId) && isValidId(advisoryId) && isOwner(userId) && userProfileExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(advisoryId)
+          && isOwner(userId)
+          && isValidFarmAdvisory(incoming(), userId, advisoryId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userProfileExists(userId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(advisoryId)
+          && isOwner(userId)
+          && isValidFarmAdvisory(incoming(), userId, advisoryId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && existing().status != 'archived'
+          && userProfileExists(userId)
+          && (
+            // Action: Mark advisory done, reopen, or archive
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(advisoryId) && isOwner(userId) && userProfileExists(userId);
+      }
+
+      // Subcollection: AI Krishi Sahayak Conversations
+      match /conversations/{entryId} {
+        allow get: if isValidId(userId) && isValidId(entryId) && isOwner(userId) && userProfileExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isOwner(userId)
+          && isValidAiEntry(incoming(), userId, entryId)
+          && incoming().createdAt == request.time
+          && userProfileExists(userId);
+
+        // AI conversation history entries are immutable once recorded
+        allow update: if false;
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(entryId) && isOwner(userId) && userProfileExists(userId);
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Kisan Saathi",
+  "description": "Personalized AI-powered farmer dashboard with real-time Gemini crop intelligence, live weather, APMC mandi prices, and Firebase multi-device cloud sync.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
